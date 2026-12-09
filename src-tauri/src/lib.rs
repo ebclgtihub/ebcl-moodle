@@ -133,7 +133,8 @@ async fn zoho_get_all_accounts(
             .await
             .map_err(|e| e.to_string())?;
 
-        if resp.status() == 204 {
+        let status = resp.status();
+        if status == 204 {
             break; // keine weiteren Daten
         }
 
@@ -149,8 +150,14 @@ async fn zoho_get_all_accounts(
             }
             page += 1;
         } else {
-            // Fehler oder leere Antwort
-            break;
+            // Zoho hat statt Daten eine Fehlermeldung geschickt: nicht still abbrechen,
+            // sondern melden, damit die App den Grund anzeigen kann.
+            return Err(format!(
+                "CRM-Abfrage fehlgeschlagen (HTTP {}): {} {}",
+                status.as_u16(),
+                body["code"].as_str().unwrap_or(""),
+                body["message"].as_str().unwrap_or("")
+            ));
         }
     }
 

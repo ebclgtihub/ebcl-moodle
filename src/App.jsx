@@ -2,6 +2,22 @@ import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react'
 import { uploadToSharePoint, uploadMoodleResultToSharePoint } from './sharepoint';
 import { enrollInMoodle, fetchFullEnrollments, fetchMoodleCourses, findMaxNumbers, fetchInstituteGroups, fetchGroupMembers, fetchInstituteUsers , findExistingUsernames } from './moodle';
 import { getAllZohoAccounts, findOrCreateZohoAccount, createZohoDeal } from './zoho';
+
+/** Übersetzt einen Fehler beim Laden der CRM-Institute in einen verständlichen Hinweis. */
+function describeZohoError(raw = '') {
+  const msg = String(raw);
+  const detail = msg.length > 160 ? msg.slice(0, 160) + '…' : msg;
+  if (/invalid_code|invalid_client|Token-Refresh fehlgeschlagen|INVALID_TOKEN|AUTHENTICATION_FAILURE/i.test(msg)) {
+    return `CRM-Zugang ungültig: Client-ID, Client-Secret oder Refresh-Token in den Einstellungen stimmen nicht mehr. (${detail})`;
+  }
+  if (/OAUTH_SCOPE_MISMATCH|NO_PERMISSION/i.test(msg)) {
+    return `CRM-Zugang ohne Berechtigung für Institute (Accounts). (${detail})`;
+  }
+  if (/error sending request|dns|connect|timed out|network/i.test(msg)) {
+    return `Keine Verbindung zum CRM. Internetverbindung prüfen. (${detail})`;
+  }
+  return `CRM-Institute konnten nicht geladen werden. (${detail})`;
+}
 import { captureConsole, setSecretProvider, buildLogText, copyToClipboard, entryCount, clearLog, enablePersistence, logInfo, logWarn, logError } from './logger';
 import { invoke } from '@tauri-apps/api/core';
 import { jsPDF } from 'jspdf';
@@ -224,6 +240,7 @@ const App = () => {
   const [showMoodleConfirm, setShowMoodleConfirm] = useState(false);
   const [zohoAllAccounts, setZohoAllAccounts] = useState([]);
   const [zohoSearching, setZohoSearching] = useState(false);
+  const [zohoError, setZohoError] = useState('');
   const [openCourseSlot, setOpenCourseSlot] = useState(null);
   const [courseSlotSearch, setCourseSlotSearch] = useState('');
   const [zohoDropdownOpen, setZohoDropdownOpen] = useState(false);
@@ -520,13 +537,7 @@ const App = () => {
 
   // ─── Zoho: Alle Accounts laden (einmalig wenn aktiviert) ──────────────────
   const zohoEnabled = !!(config.zohoClientId && config.zohoClientSecret && config.zohoRefreshToken);
-  useEffect(() => {
-    console.log('[Zoho] zohoEnabled:', zohoEnabled, {
-      hasClientId: !!config.zohoClientId,
-      hasClientSecret: !!config.zohoClientSecret,
-      hasRefreshToken: !!config.zohoRefreshToken,
-    });
-    if (!zohoEnabled) { setZohoAllAccounts([]); return; }
+  const loadZohoAccounts = () => {
     console.log('[Zoho] Starte Account-Ladung...');
     setZohoSearching(true);
     getAllZohoAccounts(config)
@@ -534,9 +545,22 @@ const App = () => {
         const sorted = [...accounts].sort((a, b) => a.Account_Name.localeCompare(b.Account_Name, 'de'));
         console.log('[Zoho] Accounts geladen:', sorted.length, sorted.slice(0, 3));
         setZohoAllAccounts(sorted);
+        setZohoError('');
       })
-      .catch(e => console.error('[Zoho] Accounts laden fehlgeschlagen:', e.message, e))
+      .catch(e => {
+        console.error('[Zoho] Accounts laden fehlgeschlagen:', e.message, e);
+        setZohoError(describeZohoError(e.message));
+      })
       .finally(() => setZohoSearching(false));
+  };
+  useEffect(() => {
+    console.log('[Zoho] zohoEnabled:', zohoEnabled, {
+      hasClientId: !!config.zohoClientId,
+      hasClientSecret: !!config.zohoClientSecret,
+      hasRefreshToken: !!config.zohoRefreshToken,
+    });
+    if (!zohoEnabled) { setZohoAllAccounts([]); setZohoError(''); return; }
+    loadZohoAccounts();
   }, [zohoEnabled]); // eslint-disable-line
 
   // ─── Zoho: Gefilterte Vorschläge (client-side) ─────────────────────────────
@@ -2993,7 +3017,7 @@ const App = () => {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={() => { setZohoSearching(true); getAllZohoAccounts(config).then(setZohoAllAccounts).catch(() => {}).finally(() => setZohoSearching(false)); }}
+              onClick={loadZohoAccounts}
               disabled={zohoSearching}
               style={{ color: C.accent2 }}
               className="flex items-center gap-2 px-3 py-1.5 bg-emerald-50 rounded-lg text-xs font-bold uppercase hover:bg-emerald-100 disabled:opacity-50 transition-colors"
@@ -3017,7 +3041,7 @@ const App = () => {
             <div className="flex items-center justify-center py-12"><Loader2 size={20} style={{ color: C.muted }} className="animate-spin" /></div>
           ) : filtered.length === 0 ? (
             <p style={{ color: C.muted }} className="text-center py-12 italic text-sm">
-              {zohoAllAccounts.length === 0 ? 'Keine Accounts geladen. Zoho CRM konfiguriert?' : 'Keine Treffer.'}
+              {zohoError ? zohoError : zohoAllAccounts.length === 0 ? 'Keine Accounts geladen. Zoho CRM konfiguriert?' : 'Keine Treffer.'}
             </p>
           ) : (
             <table className="w-full text-left border-collapse">
@@ -3525,7 +3549,7 @@ const App = () => {
                       Institutsname
                       {zohoEnabled && zohoSearching && <Loader2 size={10} className="animate-spin opacity-50" />}
                       {zohoEnabled && !zohoSearching && zohoSelectedId && <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ backgroundColor: '#16a34a' }}>CRM ✓</span>}
-                      {zohoEnabled && !zohoSearching && !zohoSelectedId && config.institute?.trim() && <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ backgroundColor: '#ea580c' }}>Neu</span>}
+                      {zohoEnabled && !zohoSearching && !zohoError && !zohoSelectedId && config.institute?.trim() && <span className="text-[8px] font-bold px-1.5 py-0.5 rounded-full text-white" style={{ backgroundColor: '#ea580c' }}>Neu</span>}
                       {zohoEnabled && !zohoSearching && zohoAllAccounts.length > 0 && <span style={{ color: C.muted }} className="text-[8px]">{zohoAllAccounts.length} im CRM</span>}
                     </label>
                     <div className="flex gap-1.5 relative">
@@ -3559,6 +3583,15 @@ const App = () => {
                         </div>
                       )}
                     </div>
+                    {!zohoEnabled && (
+                      <p style={{ color: C.muted }} className="text-[9px] mt-1 ml-1">CRM nicht eingerichtet: Client-ID, Client-Secret und Refresh-Token in den Einstellungen eintragen.</p>
+                    )}
+                    {zohoEnabled && zohoError && !zohoSearching && (
+                      <div className="mt-1.5 p-2 rounded-lg border text-[10px] leading-snug flex items-start gap-2" style={{ borderColor: '#ef4444', backgroundColor: '#fef2f2', color: '#991b1b' }}>
+                        <span className="flex-1">{zohoError}</span>
+                        <button onClick={loadZohoAccounts} className="shrink-0 font-bold underline">Erneut laden</button>
+                      </div>
+                    )}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     {(() => {

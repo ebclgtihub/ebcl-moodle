@@ -4,6 +4,14 @@
 
 ---
 
+## v2.6.1 - 2026-12-09
+
+### CRM-Fehler werden angezeigt
+- Können die Institute aus dem Zoho CRM nicht geladen werden, zeigt die App unter „Institutsname“ jetzt den Grund an, z. B. ungültige Zugangsdaten oder keine Verbindung. Mit „Erneut laden“ lässt sich die Liste neu holen.
+- Solange die Institute nicht geladen sind, erscheint beim Institutsnamen kein irreführendes „Neu“ mehr.
+- Ist kein CRM-Zugang eingetragen, weist die App darauf hin.
+
+
 ## v2.6.0 - 2026-10-23
 
 ### Schüler zu bestehenden Klassen hinzufügen
